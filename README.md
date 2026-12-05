@@ -20,17 +20,23 @@ Three app nodes behind Nginx enforce **one shared quota per client**, keep limit
 
 ## 📸 Screenshots
 
-### Grafana during a load test
+### Live cluster dashboard
 
-![Grafana NexusFlow dashboard with decisions per second, p95 latency by route, decision source, and Redis and circuit breaker status](media/dashboard.png)
+![React dashboard showing three nodes up with Redis connected and circuits closed, totals of allowed and blocked requests, a live traffic chart and a request tester](media/live-dashboard.png)
 
-A flood from one anonymous client is rejected (peaking near 300 requests per second) while premium accounts continue to be served.
+Node health, cluster-wide totals, live traffic and a built-in request tester, served at `http://localhost:8080`.
 
-### Redis connectivity per node
+### Grafana: throughput and latency
 
-<img src="media/dash.png" alt="Grafana panel showing node2's Redis connection dropping to zero and then recovering" width="700">
+![Grafana panels showing decisions per second, with blocked anonymous traffic far above allowed premium traffic, and p95 latency by route](media/dashboard.png)
 
-The `redis_up` metric for `node2`: a brief drop to 0 followed by recovery.
+During a k6 run, a flood from one anonymous client is rejected while premium accounts continue to be served. The second panel tracks p95 latency for each route.
+
+### Grafana: decision source and Redis health
+
+![Grafana panels showing all rate limit decisions coming from Redis, and node2's Redis connection staying up](media/dash.png)
+
+All decisions in this window came from Redis, with no local fallback, and `node2` stayed connected throughout.
 
 ---
 
