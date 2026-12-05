@@ -1,12 +1,11 @@
-const TIERS = {
-  anonymous: {
-    maxRequests: 5,
-    windowSize: 60,
-  },
-  premium: {
-    maxRequests: 100,
-    windowSize: 60,
-  },
-};
+'use strict';
 
-module.exports = TIERS;
+const TIERS = Object.freeze({
+  anonymous: Object.freeze({ limit: 5, windowMs: 60_000 }),
+  premium: Object.freeze({ limit: 100, windowMs: 60_000 }),
+});
+
+/** Own-property check: names like "constructor" or "__proto__" are not tiers. */
+const isTier = (name) => typeof name === 'string' && Object.hasOwn(TIERS, name);
+
+module.exports = { TIERS, isTier };
