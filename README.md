@@ -1,82 +1,149 @@
+<div align="center">
+
 # 🛡️ NexusFlowController
 
-A distributed rate-limiting API gateway built with Node.js and Redis. Three nodes behind Nginx enforce one shared quota per client, keep limiting when Redis fails, and expose metrics, dashboards and alerts.
+**A distributed rate-limiting API gateway built with Node.js, Redis and Nginx**
 
-## Architecture
+[![CI](https://github.com/himanshisonkusale/NexusFlowController/actions/workflows/ci.yml/badge.svg)](https://github.com/himanshisonkusale/NexusFlowController/actions/workflows/ci.yml)
+![Node](https://img.shields.io/badge/node-22+-339933?logo=nodedotjs&logoColor=white)
+![Redis](https://img.shields.io/badge/redis-7.4-DC382D?logo=redis&logoColor=white)
+![Docker](https://img.shields.io/badge/docker-compose-2496ED?logo=docker&logoColor=white)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-```
-            Client
-              │
-              ▼
-   Nginx :8080  ──────────► serves the React dashboard
-     │ round-robin
-     ├────────────┬────────────┐
-     ▼            ▼            ▼
-   node1        node2        node3 ──────► optional upstream service (/proxy/*)
-     └────────────┼────────────┘
-                  ▼
-        Redis (GCRA Lua script)
+</div>
 
-   Prometheus :9090 scrapes each node ──► Grafana :4000
+Three app nodes behind Nginx enforce **one shared quota per client**, keep limiting when Redis fails, and report what they are doing through Prometheus and Grafana.
+
+**Contents:** [Screenshots](#-screenshots) · [Architecture](#-architecture) · [Features](#-features) · [Quick start](#-quick-start) · [API](#-api) · [Configuration](#-configuration) · [Testing](#-testing) · [Design decisions](#-design-decisions-and-trade-offs)
+
+---
+
+## 📸 Screenshots
+
+### Grafana during a load test
+
+![Grafana NexusFlow dashboard with decisions per second, p95 latency by route, decision source, and Redis and circuit breaker status](media/dashboard.png)
+
+A flood from one anonymous client is rejected (peaking near 300 requests per second) while premium accounts continue to be served.
+
+### Redis connectivity per node
+
+<img src="media/dash.png" alt="Grafana panel showing node2's Redis connection dropping to zero and then recovering" width="700">
+
+The `redis_up` metric for `node2`: a brief drop to 0 followed by recovery.
+
+---
+
+## 🧩 Architecture
+
+```mermaid
+flowchart TD
+    C[Client] --> N["Nginx :8080<br/>load balancer + React dashboard"]
+    N --> A[node1]
+    N --> B[node2]
+    N --> D[node3]
+    A --> R[("Redis<br/>GCRA Lua script")]
+    B --> R
+    D --> R
+    A -.->|"/proxy/*"| U[Optional upstream service]
+    B -.->|"/proxy/*"| U
+    D -.->|"/proxy/*"| U
+    P[Prometheus :9090] -- scrapes each node --> A
+    P --> B
+    P --> D
+    G[Grafana :4000] --> P
 ```
 
 Only Nginx is public. App nodes and Redis publish no ports; Prometheus and Grafana listen on localhost only.
 
-## Features
+### How a request is handled
 
-- **GCRA rate limiting** (token-bucket behaviour) in one atomic Lua script, using Redis server time
-- **Standard headers:** `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`, `Retry-After`
-- **Failure handling:** circuit breaker with a single half-open probe, automatic reconnect, and a choice of `local`, `open` or `closed` behaviour while Redis is down
-- **JWT tiers:** anonymous clients are limited per IP, authenticated clients per account
-- **Gateway mode:** rate limit and forward `/proxy/*` to your own service
-- **Operations:** structured logs with request IDs, liveness and readiness checks, graceful shutdown, Prometheus metrics, provisioned Grafana dashboard, alert rules
-- **Quality:** unit, API and real-Redis integration tests; CI with lint, audit, full-stack boot and load test
+1. Nginx picks a node and sets `X-Forwarded-For` to the real client address.
+2. The node identifies the caller: by IP when anonymous, by account when a valid token is sent.
+3. One Lua script in Redis decides atomically whether the request fits the quota.
+4. The node answers with `RateLimit-*` headers, and `429` with `Retry-After` when over the limit.
 
-## Quick start
+---
 
-Requires Docker.
+## ✨ Features
+
+| Area | What you get |
+|------|--------------|
+| Rate limiting | GCRA (token-bucket behaviour) in one atomic Lua script, using Redis server time |
+| Resilience | Circuit breaker with a single half-open probe, automatic reconnect, local fallback limiter |
+| Authentication | JWT tiers; anonymous clients limited per IP, authenticated clients per account |
+| Gateway mode | Rate limit and forward `/proxy/*` to your own service |
+| Observability | Structured logs with request IDs, Prometheus metrics, provisioned Grafana dashboard, alert rules |
+| Operations | Liveness and readiness checks, graceful shutdown, non-root containers, validated configuration |
+| Quality | Unit, API and real-Redis integration tests; CI with lint, audit, full-stack boot and load test |
+
+---
+
+## 🚀 Quick start
+
+Requires [Docker](https://docs.docker.com/get-docker/).
 
 ```bash
-git clone https://github.com/himanshisonkusale/NexusFlowController.git nexusflow
-cd nexusflow
-cp .env.example .env        # then fill in every secret
+git clone https://github.com/himanshisonkusale/NexusFlowController.git
+cd NexusFlowController
+cp .env.example .env        # then fill in the four empty secrets
 docker compose up -d --build --wait
+```
+
+Generate each secret with:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
 | URL | What |
 |-----|------|
-| http://localhost:8080 | Dashboard |
+| http://localhost:8080 | Live cluster dashboard and request tester |
 | http://localhost:8080/api/data | Rate-limited endpoint |
+| http://localhost:4000 | Grafana (user `admin`, password `GRAFANA_PASSWORD`) → Dashboards → NexusFlow |
 | http://localhost:9090 | Prometheus |
-| http://localhost:4000 | Grafana (user `admin`, password from `.env`) |
 
-## Rate limits
+Stop everything with `docker compose down`.
+
+---
+
+## 📊 Rate limits
 
 | Tier | Burst | Sustained | Identified by |
 |------|-------|-----------|---------------|
 | anonymous | 5 | 1 every 12 s | IP address |
 | premium | 100 | 1 every 0.6 s | token subject |
 
-## API
+---
+
+## 🔌 API
 
 | Method | Path | Notes |
 |--------|------|-------|
 | GET | `/api/data` | Rate limited. Optional `Authorization: Bearer <token>`; an invalid token gets 401 |
-| POST | `/token` | Body `{"tier":"premium","subject":"customer-1"}`. Needs `X-Admin-Key` unless `DEMO_MODE=true`. 20/min |
+| POST | `/token` | Body `{"tier":"premium","subject":"customer-1"}`. Needs `X-Admin-Key` unless `DEMO_MODE=true`. 20/min per IP |
 | ANY | `/proxy/*` | Only when `UPSTREAM_URL` is set |
 | GET | `/health`, `/health/ready` | Liveness and readiness |
 | GET | `/metrics` | Internal only; Nginx does not expose it |
 | GET | `/stats` | Needs `PUBLIC_STATS` or `DEMO_MODE`; used by the dashboard |
 
 ```bash
+# anonymous request
 curl -i http://localhost:8080/api/data
 
+# issue a premium token as admin
 curl -X POST http://localhost:8080/token \
-  -H "Content-Type: application/json" -H "X-Admin-Key: $ADMIN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "X-Admin-Key: $ADMIN_API_KEY" \
   -d '{"tier":"premium","subject":"customer-1"}'
+
+# use it
+curl -i http://localhost:8080/api/data -H "Authorization: Bearer $TOKEN"
 ```
 
-## Configuration
+---
+
+## 🔧 Configuration
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
@@ -84,14 +151,61 @@ curl -X POST http://localhost:8080/token \
 | `ADMIN_API_KEY` | empty | Allows token issuing; at least 16 characters |
 | `DEMO_MODE` | `false` | Public token issuing; also enables `/stats`. **Never enable for real traffic** |
 | `PUBLIC_STATS` | `false` | Read-only `/stats` for the dashboard. For a public demo, use this with `DEMO_MODE=false` |
-| `FAILURE_MODE` | `local` | `local`, `open` or `closed` |
+| `FAILURE_MODE` | `local` | Behaviour while Redis is down: `local`, `open` or `closed` |
 | `UPSTREAM_URL` | empty | Service protected by gateway mode |
 | `TRUST_PROXY` | `0` | Number of trusted proxies (`1` in Compose) |
 | `CLUSTER_SIZE` | `1` | Divides the local fallback limit between nodes |
 | `REDIS_URL` or `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | local Redis | Connection |
-| `LOG_LEVEL` | `info` | pino level |
+| `LOG_LEVEL` | `info` | pino log level |
 
-## Design decisions and trade-offs
+`.env.example` turns `DEMO_MODE` on for local use.
+
+---
+
+## 🧪 Testing
+
+```bash
+npm ci
+npm run lint
+npm test            # unit and API tests; no Redis needed
+
+# include the real-Redis tests (concurrency, expiry, reconnect)
+docker run -d --rm -p 6380:6379 --name test-redis redis:7.4-alpine
+TEST_REDIS_URL=redis://127.0.0.1:6380 npm test
+docker stop test-redis
+
+# dashboard
+cd dashboard && npm ci && npm test
+npm start           # hot reload on :5000, needs the Compose stack running
+```
+
+### Load testing with k6
+
+```bash
+k6 run load/load-test.js      # needs DEMO_MODE=true, or -e ADMIN_KEY=...
+```
+
+The script measures allowed and rejected traffic as separate scenarios.
+
+| Scenario | Offered load | p95 | p99 | Checks passed |
+|----------|--------------|-----|-----|---------------|
+| Allowed (within quota) | 20 req/s | 9.14 ms | 16.55 ms | 100% |
+| Rejected (flooding one client) | 300 req/s | 7.94 ms | 17.40 ms | 100% |
+
+One 60 s run on 6 December 2026, with the full Compose stack and k6 on the same Windows 11 laptop under Docker Desktop: 19,217 requests with no unexpected status codes. The load is a fixed arrival rate, so these figures show latency at that rate, **not maximum throughput**.
+
+### Failure drills
+
+```bash
+docker compose stop redis     # limits continue per node; dashboard shows "redis down"
+docker compose start redis    # nodes reconnect without a restart
+docker compose stop node2     # Nginx routes around it
+docker compose start node2
+```
+
+---
+
+## 🧠 Design decisions and trade-offs
 
 | Decision | Why | Cost |
 |----------|-----|------|
@@ -109,52 +223,12 @@ curl -X POST http://localhost:8080/token \
 - In demo mode every new token gets a fresh quota.
 - Tiers are defined in code (`src/utils/tierConfig.js`).
 - Issued tokens cannot be revoked before they expire (1 hour).
+- Alert rules are evaluated by Prometheus, but no notification channel is configured.
 - TLS must be terminated by your hosting platform or an added Nginx certificate.
 
-## Development
+---
 
-```bash
-npm ci
-npm test            # unit and API tests; no Redis needed
-npm run lint
-
-# include the real-Redis tests
-docker run -d --rm -p 6380:6379 --name test-redis redis:7.4-alpine
-TEST_REDIS_URL=redis://127.0.0.1:6380 npm test
-
-# dashboard with hot reload on :5000 (needs the Compose stack running)
-cd dashboard && npm ci && npm start
-```
-
-## Load testing
-
-```bash
-k6 run load/load-test.js      # needs DEMO_MODE=true, or -e ADMIN_KEY=...
-```
-
-The script measures allowed and rejected traffic as separate scenarios.
-
-### Measured results
-
-One 60 s run on 6 December 2026: full Compose stack and k6 on the same Windows 11 laptop under Docker Desktop.
-
-| Scenario | Offered load | p95 | p99 | Checks passed |
-|----------|--------------|-----|-----|---------------|
-| Allowed (within quota) | 20 req/s | 9.14 ms | 16.55 ms | 100% |
-| Rejected (flooding one client) | 300 req/s | 7.94 ms | 17.40 ms | 100% |
-
-19,217 requests in total with no unexpected status codes. The load is a fixed arrival rate, so these figures show latency at that rate, **not maximum throughput**.
-
-## Failure drills
-
-```bash
-docker compose stop redis     # limits continue per node; dashboard shows "redis down"
-docker compose start redis    # nodes reconnect without a restart
-docker compose stop node2     # Nginx routes around it
-docker compose start node2
-```
-
-## Project layout
+## 📁 Project layout
 
 ```
 src/            app factory, server, config, limiter, middleware, utils
@@ -163,8 +237,13 @@ dashboard/      React + Vite dashboard
 nginx/          load balancer config and image (includes the dashboard)
 monitoring/     Prometheus, alert rules, Grafana provisioning
 load/           k6 scenarios
+media/          screenshots
 ```
 
-## Author
+---
 
-Built by [Himanshi Sonkusale](https://github.com/himanshisonkusale)
+<div align="center">
+
+Built by [Himanshi Sonkusale](https://github.com/himanshisonkusale) · [MIT License](LICENSE)
+
+</div>
