@@ -75,7 +75,7 @@ export default function App() {
       <RequestTester />
 
       <footer style={{ textAlign: "center", marginTop: 30, color: "#555", fontSize: "0.75rem", letterSpacing: 2 }}>
-        NEXUSFLOWCONTROLLER • STATS REQUIRE DEMO_MODE
+        NEXUSFLOWCONTROLLER • LIVE CLUSTER VIEW
       </footer>
     </div>
   );
