@@ -14,7 +14,7 @@ const seconds = (ms) => Math.ceil(ms / 1000);
 function createRateLimiter({ redis, breaker, local, metrics, logger }) {
   return function rateLimit({ scope, failureMode = 'local', policy }) {
     return async (req, res, next) => {
-      const { tier, id } = req.client ?? { tier: 'anonymous', id: `ip:${req.ip}` };
+      const { tier, id } = req.identity ?? { tier: 'anonymous', id: `ip:${req.ip}` };
       const rule = policy ?? TIERS[tier];
       const key = `rl:${scope}:${tier}:${id}`;
 

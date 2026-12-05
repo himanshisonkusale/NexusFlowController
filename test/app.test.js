@@ -34,6 +34,16 @@ describe('rate limiting', () => {
     assert.equal(res.headers['ratelimit-remaining'], '99');
   });
 
+  it('limits token issuing per client IP, not globally', async () => {
+    const { app, redis } = buildApp({ TRUST_PROXY: '1' });
+    for (const ip of ['1.1.1.1', '2.2.2.2']) {
+      await request(app).post('/token').set('X-Forwarded-For', ip).send({ tier: 'premium' });
+    }
+    assert.deepEqual(redis.calls, ['rl:token:anonymous:ip:1.1.1.1', 'rl:token:anonymous:ip:2.2.2.2']);
+    const { text } = await request(app).get('/metrics');
+    assert.doesNotMatch(text, /tier="undefined"/);
+  });
+
   it('ignores a spoofed X-Forwarded-For when no proxy is trusted', async () => {
     const { app, redis } = buildApp();
     await statuses(app, 1, { 'X-Forwarded-For': '1.2.3.4' });
