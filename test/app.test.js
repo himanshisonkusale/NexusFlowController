@@ -70,6 +70,12 @@ describe('authentication', () => {
     assert.equal((await request(app).get('/stats')).status, 404);
   });
 
+  it('can publish stats without opening token issuing', async () => {
+    const { app } = buildApp({ DEMO_MODE: 'false', PUBLIC_STATS: 'true' });
+    assert.equal((await request(app).get('/stats')).status, 200);
+    assert.equal((await request(app).post('/token').send({ tier: 'premium' })).status, 403);
+  });
+
   it('issues tokens to an admin', async () => {
     const key = 'a-long-admin-key-for-tests';
     const { app } = buildApp({ DEMO_MODE: 'false', ADMIN_API_KEY: key });

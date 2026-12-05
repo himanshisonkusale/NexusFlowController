@@ -41,8 +41,10 @@ function loadConfig(env = process.env) {
     logLevel: env.LOG_LEVEL || 'info',
     jwtSecret,
     adminApiKey,
-    // Demo mode lets anyone mint any tier and read /stats. Never enable it for real traffic.
+    // Demo mode lets anyone mint any tier (and implies public stats). Never enable it for real traffic.
     demoMode: env.DEMO_MODE === 'true',
+    // Read-only node status and counters for the dashboard. Safe to enable without demo mode.
+    publicStats: env.PUBLIC_STATS === 'true' || env.DEMO_MODE === 'true',
     // Number of reverse proxies in front of the app. 0 means X-Forwarded-For is ignored.
     trustProxy: int(env, 'TRUST_PROXY', 0),
     corsOrigins: (env.CORS_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean),
