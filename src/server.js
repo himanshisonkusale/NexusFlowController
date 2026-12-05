@@ -1,51 +1,43 @@
-const express = require('express');
-const jwt = require('jsonwebtoken');
-const cors = require('cors');
-const rateLimiter = require('./middleware/rateLimiter');
-const { register } = require('./utils/metrics');
+'use strict';
 
-const app = express();
-const PORT = process.env.PORT || 8080;
+const pino = require('pino');
+const { loadConfig } = require('./config');
+const { createRedis } = require('./redis');
+const { createApp } = require('./app');
 
-app.use(cors());
-app.use(express.json());
+const config = loadConfig();
+const logger = pino({ level: config.logLevel, base: { node: config.nodeName } });
+const redis = createRedis(config.redis, logger);
+const state = { shuttingDown: false };
+const app = createApp({ config, redis, logger, state });
 
-// metrics 
-app.get('/metrics', async (req, res) => {
-  res.set('Content-Type', register.contentType);
-  res.end(await register.metrics());
+if (config.demoMode) logger.warn('DEMO_MODE is on: anyone can mint tokens for any tier');
+
+const server = app.listen(config.port, (err) => {
+  if (err) {
+    logger.fatal({ err }, 'Could not start server');
+    process.exit(1);
+  }
+  logger.info({ port: config.port }, 'Server listening');
 });
 
-// health check 
-app.get('/health', (req, res) => {
-  res.json({
-    status: 'UP',
-    node: process.env.HOSTNAME || 'local',
-    uptime: process.uptime(),
-    timestamp: new Date().toISOString()
+/** Stop accepting connections, let in-flight requests finish, then close Redis. */
+function shutdown(signal) {
+  if (state.shuttingDown) return;
+  state.shuttingDown = true;
+  logger.info({ signal }, 'Shutting down');
+
+  setTimeout(() => {
+    logger.error('Shutdown timed out');
+    process.exit(1);
+  }, config.shutdownTimeoutMs).unref();
+
+  server.close(async () => {
+    await redis.quit().catch(() => redis.disconnect());
+    process.exit(0);
   });
-});
+  server.closeIdleConnections();
+}
 
-// token generate
-app.post('/token', (req, res) => {
-  const { tier } = req.body;
-  const token = jwt.sign(
-    { tier: tier || 'anonymous' },
-    'nexus-secret-key',
-    { expiresIn: '1h' }
-  );
-  res.json({ token });
-});
-
-app.use(rateLimiter);
-
-app.get('/api/data', (req, res) => {
-  res.json({
-    message: 'Request successful!',
-    node: process.env.HOSTNAME || 'local'
-  });
-});
-
-app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
-});
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));

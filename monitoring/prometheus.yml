@@ -1,0 +1,12 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  # Scrape every node directly. Going through the load balancer would mix counters.
+  - job_name: nexusflow
+    static_configs:
+      - targets: ["node1:8080", "node2:8080", "node3:8080"]

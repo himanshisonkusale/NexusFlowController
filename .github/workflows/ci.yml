@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7.4-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+        env:
+          TEST_REDIS_URL: redis://127.0.0.1:6379
+      - run: npm audit --audit-level=high
+
+  dashboard:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: dashboard/package-lock.json }
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npm audit --audit-level=high
+
+  stack:
+    needs: [backend, dashboard]
+    runs-on: ubuntu-latest
+    env:
+      JWT_SECRET: ci-only-secret-ci-only-secret-ci-only
+      ADMIN_API_KEY: ci-only-admin-key-ci-only
+      REDIS_PASSWORD: ci-only-redis-password
+      GRAFANA_PASSWORD: ci-only-grafana-password
+      DEMO_MODE: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up -d --build --wait
+      - uses: grafana/setup-k6-action@v1
+      - run: k6 run load/load-test.js
+      - if: failure()
+        run: docker compose logs --tail=100
+      - if: always()
+        run: docker compose down -v

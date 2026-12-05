@@ -1,0 +1,37 @@
+{
+  "uid": "nexusflow",
+  "title": "NexusFlow",
+  "schemaVersion": 39,
+  "refresh": "5s",
+  "time": { "from": "now-15m", "to": "now" },
+  "panels": [
+    {
+      "id": 1, "type": "timeseries", "title": "Decisions per second",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "expr": "sum by (outcome, tier) (rate(ratelimit_decisions_total[1m]))", "legendFormat": "{{tier}} {{outcome}}" }]
+    },
+    {
+      "id": 2, "type": "timeseries", "title": "p95 latency by route",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [{ "refId": "A", "expr": "histogram_quantile(0.95, sum by (le, route) (rate(http_request_duration_seconds_bucket[1m])))", "legendFormat": "{{route}}" }]
+    },
+    {
+      "id": 3, "type": "timeseries", "title": "Decision source (redis vs fallback)",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "expr": "sum by (source) (rate(ratelimit_decisions_total[1m]))", "legendFormat": "{{source}}" }]
+    },
+    {
+      "id": 4, "type": "timeseries", "title": "Redis up / circuit open",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "redis_up", "legendFormat": "redis {{instance}}" },
+        { "refId": "B", "expr": "circuit_breaker_open", "legendFormat": "circuit {{instance}}" }
+      ]
+    }
+  ]
+}

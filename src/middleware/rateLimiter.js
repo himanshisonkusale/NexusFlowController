@@ -1,108 +1,66 @@
-const Redis = require('ioredis');
-const jwt = require('jsonwebtoken');
-const circuitBreaker = require('../utils/circuitBreaker');
-const { httpRequestsTotal, rateLimitedRequests, requestDuration } = require('../utils/metrics');
-const TIERS = require('../utils/tierConfig');
+'use strict';
 
-const redis = new Redis({
-  host: process.env.REDIS_HOST || 'localhost',
-  port: 6379,
-  retryStrategy: () => null,
-  lazyConnect: true,
-  connectTimeout: 500,
-  commandTimeout: 500,
-});
+const { TIERS } = require('../utils/tierConfig');
+const { CircuitOpenError } = require('../utils/circuitBreaker');
 
-redis.on('connect', () => {
-  console.log('Redis connected successfully!');
-});
+const seconds = (ms) => Math.ceil(ms / 1000);
 
-redis.on('error', (err) => {
-  console.error('Redis error:', err.message);
-});
+/**
+ * failureMode decides what happens while Redis is unavailable:
+ *   local  - enforce an approximate limit in this process (default)
+ *   open   - let everything through
+ *   closed - reject with 503
+ */
+function createRateLimiter({ redis, breaker, local, metrics, logger }) {
+  return function rateLimit({ scope, failureMode = 'local', policy }) {
+    return async (req, res, next) => {
+      const { tier, id } = req.client ?? { tier: 'anonymous', id: `ip:${req.ip}` };
+      const rule = policy ?? TIERS[tier];
+      const key = `rl:${scope}:${tier}:${id}`;
 
-const luaScript = `
-  local key = KEYS[1]
-  local maxRequests = tonumber(ARGV[1])
-  local windowSize = tonumber(ARGV[2])
-  
-  local current = redis.call('INCR', key)
-  
-  if current == 1 then
-    redis.call('EXPIRE', key, windowSize)
-  end
-  
-  if current > maxRequests then
-    local ttl = redis.call('TTL', key)
-    return {0, ttl}
-  end
-  
-  return {1, -1}
-`;
+      let decision;
+      let source = 'redis';
+      let limit = rule.limit;
 
-// JWT se tier nikalo
-const getTier = (req) => {
-  try {
-    const authHeader = req.headers['authorization'];
-    if (!authHeader) return 'anonymous';
+      try {
+        decision = await breaker.execute(() => redis.gcra(key, rule.limit, rule.windowMs));
+      } catch (err) {
+        if (!(err instanceof CircuitOpenError)) {
+          logger.debug({ err: err.message }, 'Rate limit check failed');
+        }
 
-    const token = authHeader.split(' ')[1];
-    const decoded = jwt.verify(token, 'nexus-secret-key');
-    return decoded.tier || 'anonymous';
-  } catch (err) {
-    return 'anonymous';
-  }
-};
+        if (failureMode === 'closed') {
+          metrics.decisions.inc({ tier, outcome: 'blocked', source: 'fail_closed' });
+          res.set('Retry-After', '5');
+          return res.status(503).json({ error: 'rate_limiter_unavailable' });
+        }
+        if (failureMode === 'open') {
+          metrics.decisions.inc({ tier, outcome: 'allowed', source: 'fail_open' });
+          return next();
+        }
+        ({ result: decision, limit } = local.consume(key, rule));
+        source = 'local';
+      }
 
-const rateLimiter = async (req, res, next) => {
-  const userIP = req.ip;
-  const tier = getTier(req);
-  const { maxRequests, windowSize } = TIERS[tier] || TIERS.anonymous;
-  const key = `rate_limit:${tier}:${userIP}`;
-  const end = requestDuration.startTimer();
-
-  if (circuitBreaker.isOpen()) {
-    console.warn('Circuit OPEN — allowing request (fail-open)');
-    httpRequestsTotal.inc({ status: 'allowed' });
-    end();
-    return next();
-  }
-
-  try {
-    const result = await redis.eval(
-      luaScript,
-      1,
-      key,
-      maxRequests,
-      windowSize
-    );
-
-    circuitBreaker.recordSuccess();
-
-    const allowed = result[0];
-    const ttl = result[1];
-
-    if (!allowed) {
-      rateLimitedRequests.inc();
-      httpRequestsTotal.inc({ status: 'blocked' });
-      end();
-      return res.status(429).json({
-        message: 'Too Many Requests',
-        tier: tier,
-        retryAfter: `${ttl} seconds`,
+      const [allowed, remaining, retryAfterMs, resetMs] = decision;
+      metrics.decisions.inc({ tier, outcome: allowed ? 'allowed' : 'blocked', source });
+      res.set({
+        'RateLimit-Limit': String(limit),
+        'RateLimit-Remaining': String(remaining),
+        'RateLimit-Reset': String(seconds(resetMs)),
       });
-    }
 
-    httpRequestsTotal.inc({ status: 'allowed' });
-    end();
-    next();
-  } catch (err) {
-    console.error('Redis error:', err.message);
-    circuitBreaker.recordFailure();
-    httpRequestsTotal.inc({ status: 'allowed' });
-    end();
-    next();
-  }
-};
+      if (allowed) return next();
 
-module.exports = rateLimiter;
+      res.set('Retry-After', String(seconds(retryAfterMs)));
+      return res.status(429).json({
+        error: 'too_many_requests',
+        message: 'Too Many Requests',
+        tier,
+        retryAfterSeconds: seconds(retryAfterMs),
+      });
+    };
+  };
+}
+
+module.exports = { createRateLimiter };
