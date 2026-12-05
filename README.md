@@ -22,9 +22,13 @@ Three app nodes behind Nginx enforce **one shared quota per client**, keep limit
 
 ### Live cluster dashboard
 
-![React dashboard showing three nodes up with Redis connected and circuits closed, totals of allowed and blocked requests, a live traffic chart and a request tester](media/live-dashboard.png)
+![Dashboard with cluster totals, a request path from Nginx through three nodes to Redis, a stacked traffic chart, and a request bench showing the remaining premium quota](media/live-dashboard.png)
 
-Node health, cluster-wide totals, live traffic and a built-in request tester, served at `http://localhost:8080`.
+Served at `http://localhost:8080`, with light and dark themes:
+
+- **Request path:** traffic moving from Nginx through each node to Redis, with node, circuit and Redis health
+- **Traffic:** allowed and blocked requests per poll, with a table view
+- **Request bench:** send single requests or bursts and watch your quota drain and refill
 
 ### Grafana: throughput and latency
 
@@ -104,7 +108,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 | URL | What |
 |-----|------|
-| http://localhost:8080 | Live cluster dashboard and request tester |
+| http://localhost:8080 | Live cluster dashboard and request bench |
 | http://localhost:8080/api/data | Rate-limited endpoint |
 | http://localhost:4000 | Grafana (user `admin`, password `GRAFANA_PASSWORD`) → Dashboards → NexusFlow |
 | http://localhost:9090 | Prometheus |
