@@ -23,7 +23,9 @@ export default function RequestTester() {
       body: JSON.stringify({ tier }),
     });
     if (res.status === 200) setToken(res.data.token);
-    else setResponse(res);
+    else if (res.status === 403) {
+      setResponse({ status: 403, data: { message: "Public token creation is disabled on this server. Anonymous requests still work." } });
+    } else setResponse(res);
   };
 
   const sendRequest = async () => {

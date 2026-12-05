@@ -77,7 +77,7 @@ function createApp({ config, redis, logger, state = { shuttingDown: false } }) {
     res.end(await metrics.register.metrics());
   });
 
-  if (config.demoMode) {
+  if (config.publicStats) {
     app.get('/stats', async (req, res) => {
       res.json({ status: 'UP', ...health(), ...(await metrics.totals()) });
     });
