@@ -37,7 +37,7 @@ Only Nginx is public. App nodes and Redis publish no ports; Prometheus and Grafa
 Requires Docker.
 
 ```bash
-git clone https://github.com/himanshisonkusale/NexusFlowController---.git nexusflow
+git clone https://github.com/himanshisonkusale/NexusFlowController.git nexusflow
 cd nexusflow
 cp .env.example .env        # then fill in every secret
 docker compose up -d --build --wait
@@ -66,7 +66,7 @@ docker compose up -d --build --wait
 | ANY | `/proxy/*` | Only when `UPSTREAM_URL` is set |
 | GET | `/health`, `/health/ready` | Liveness and readiness |
 | GET | `/metrics` | Internal only; Nginx does not expose it |
-| GET | `/stats` | Demo mode only; used by the dashboard |
+| GET | `/stats` | Needs `PUBLIC_STATS` or `DEMO_MODE`; used by the dashboard |
 
 ```bash
 curl -i http://localhost:8080/api/data
@@ -82,7 +82,8 @@ curl -X POST http://localhost:8080/token \
 |----------|---------|---------|
 | `JWT_SECRET` | required in production | At least 32 characters |
 | `ADMIN_API_KEY` | empty | Allows token issuing; at least 16 characters |
-| `DEMO_MODE` | `false` | Public token issuing and `/stats`. **Never enable for real traffic** |
+| `DEMO_MODE` | `false` | Public token issuing; also enables `/stats`. **Never enable for real traffic** |
+| `PUBLIC_STATS` | `false` | Read-only `/stats` for the dashboard. For a public demo, use this with `DEMO_MODE=false` |
 | `FAILURE_MODE` | `local` | `local`, `open` or `closed` |
 | `UPSTREAM_URL` | empty | Service protected by gateway mode |
 | `TRUST_PROXY` | `0` | Number of trusted proxies (`1` in Compose) |
